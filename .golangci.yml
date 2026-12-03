@@ -1,0 +1,27 @@
+# golangci-lint v2, run by .github/workflows/lint.yaml on every pull request.
+#
+# Kept in the repository so `golangci-lint run` locally and the CI job agree;
+# with no config file the default linter set is used, which is what this is,
+# plus the one exclusion below.
+version: "2"
+
+linters:
+  # standard = errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+
+  exclusions:
+    rules:
+      # These are all deferred cleanup calls, where the error is either
+      # unactionable (closing a connection that is already lost) or a no-op
+      # (Rollback after a successful Commit). Checking them needs named return
+      # values threaded through three functions for no benefit, so they are
+      # excluded by name rather than by blanket `defer` matching.
+      - linters: [errcheck]
+        path: (^|/)main\.go$
+        text: 'Error return value of `conn\.Close`'
+      - linters: [errcheck]
+        path: (^|/)postgres\.go$
+        text: 'Error return value of `(tx\.Rollback|conn\.Close)`'
+      - linters: [errcheck]
+        path: (^|/)telegram\.go$
+        text: 'Error return value of `resp\.Body\.Close`'

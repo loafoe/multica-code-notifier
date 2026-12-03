@@ -465,5 +465,3 @@ func maskToken(t string) string {
 	}
 	return t[:10] + "..." + t[len(t)-4:]
 }
-
-var errShutdown = errors.New("context cancelled")

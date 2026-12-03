@@ -1,0 +1,53 @@
+name: CI
+
+# The check that matters for dependency pull requests. release.yaml only runs on
+# main and on tags (it publishes images), so before this existed a Renovate PR
+# was merged unverified and any breakage surfaced on main, after the merge.
+#
+# pull_request on main covers the renovate/* branches because they target main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: go test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # go-version-file rather than a hardcoded version: go.mod is the single
+      # source of truth, and Renovate bumps the `go` directive there.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Build and vet are separate steps so a failure names the thing that broke
+      # rather than hiding inside go test's output.
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+
+  # The recovery path is HMAC over a million candidates across GOMAXPROCS
+  # workers; a data race there would be intermittent and expensive to find
+  # later, and -race costs a couple of minutes here.
+  race:
+    name: go test -race
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race ./...
