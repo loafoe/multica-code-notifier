@@ -52,7 +52,7 @@ jobs:
         uses: ko-build/setup-ko@v0.6
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3.5.0
+        uses: sigstore/cosign-installer@v4.1.4
 
       # ghcr.io answers a blob HEAD with 403 (not 404) for a blob that does not
       # exist in a PRIVATE package, and go-containerregistry -- which ko uses to
