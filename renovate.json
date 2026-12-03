@@ -3,6 +3,7 @@
   "extends": ["config:recommended"],
   "labels": ["dependencies"],
   "dependencyDashboard": true,
+  "minimumReleaseAge": "2 days",
   "postUpdateOptions": ["gomodTidy"],
   "prConcurrentLimit": 3,
   "prHourlyLimit": 2,
