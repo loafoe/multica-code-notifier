@@ -1,0 +1,17 @@
+# Dependabot for the one ecosystem Renovate cannot touch here.
+#
+# The Renovate workflow (.github/workflows/renovate.yaml) runs on GITHUB_TOKEN,
+# and GitHub rejects any push from that token that edits .github/workflows/*:
+# the `workflows` permission is not grantable to GITHUB_TOKEN at all. So the
+# action pins in release.yaml are Dependabot's job -- it has its own identity
+# and can. Go modules are deliberately NOT listed here; Renovate owns those
+# (renovate.json has the github-actions manager disabled for the same reason,
+# so the two never open a PR for the same pin).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    labels:
+      - "dependencies"

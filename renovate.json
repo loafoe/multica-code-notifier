@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "labels": ["dependencies"],
+  "dependencyDashboard": true,
+  "postUpdateOptions": ["gomodTidy"],
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "packageRules": [
+    {
+      "description": "Dependabot owns .github/workflows/*. The Renovate workflow runs on GITHUB_TOKEN, which GitHub refuses to let push a commit touching a workflow file (the `workflows` permission is not grantable to it), so action pins would only ever sit pending on the dashboard. .github/dependabot.yml covers them instead, and Dependabot's PRs use its own identity.",
+      "matchManagers": ["github-actions"],
+      "enabled": false
+    },
+    {
+      "description": "pgx and golang.org/x/text move together often enough that separate PRs just means two merges of the same go.sum churn.",
+      "matchManagers": ["gomod"],
+      "groupName": "Go modules"
+    }
+  ]
+}

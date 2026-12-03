@@ -1,0 +1,92 @@
+name: Renovate
+
+# Dependency updates, run as a scheduled workflow rather than through the hosted
+# Mend app: the repository uses the built-in GITHUB_TOKEN, so there is no PAT to
+# mint, rotate or leak (no RENOVATE_TOKEN secret exists for this repository).
+#
+# What GITHUB_TOKEN can and cannot do decides the split of work:
+#
+#   gomod (pgx, golang.org/x/text, the `go` directive)  -> here
+#   github-actions action pins                          -> .github/dependabot.yml
+#
+# It cannot edit .github/workflows/* (the `workflows` permission is not one of
+# the keys allowed under `permissions:`), so Renovate has that manager disabled
+# in renovate.json; Dependabot has its own identity and can. The other cost is
+# that pull requests opened with GITHUB_TOKEN do not start other workflows, so
+# these PRs get no check run -- release.yaml only runs on main and on tags, so
+# there is nothing to trigger anyway, and the merge itself is what builds.
+on:
+  pull_request:
+    paths:
+      - 'renovate.json'
+      - '.github/workflows/renovate.yaml'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      logLevel:
+        description: 'Renovate log level'
+        type: choice
+        options: [info, debug]
+        default: info
+
+# Two runs at once fight over the same branches, and one of them aborts with
+# "repository has changed during renovation". Let a second run wait instead.
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+env:
+  # Bumped by Dependabot (the Renovate manager for this file is disabled), which
+  # is why it is a plain pin rather than a `# renovate:` annotation.
+  RENOVATE_VERSION: 45.12.1
+
+jobs:
+  # A malformed renovate.json only shows up the next time the schedule fires, so
+  # validate it on the pull request that changes it, against the same Renovate
+  # version the scheduled run uses.
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Validate configuration
+        run: npx --yes --package renovate@${{ env.RENOVATE_VERSION }} renovate-config-validator renovate.json
+
+  renovate:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    # GITHUB_TOKEN: contents to push branches, pull-requests to open them, issues
+    # for the dependency dashboard. statuses is not needed as long as
+    # minimumReleaseAge stays off -- with it on, Renovate parks a branch behind a
+    # "Pending" commit status and a failure to set it aborts the run with the
+    # misleading "repository has changed during renovation".
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Self-hosted Renovate
+        uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5 # v48.0.1
+        with:
+          renovate-version: ${{ env.RENOVATE_VERSION }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          LOG_LEVEL: ${{ inputs.logLevel || 'info' }}

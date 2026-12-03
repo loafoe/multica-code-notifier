@@ -170,6 +170,34 @@ cosign verify \
 The package is published **public**, so the kubelet pulls it anonymously and the
 Deployment needs no `imagePullSecrets`.
 
+## Dependencies
+
+Two bots, split by what each is allowed to do — there is no `RENOVATE_TOKEN`
+here, and no PAT to mint, rotate or leak:
+
+| What | Who | Why |
+|---|---|---|
+| Go modules (`pgx`, `golang.org/x/text`, the `go` directive) | Renovate, `.github/workflows/renovate.yaml` | scheduled, runs on `GITHUB_TOKEN` with `contents`/`issues`/`pull-requests: write` |
+| `uses:` pins in `.github/workflows/*` | Dependabot, `.github/dependabot.yml` | `GITHUB_TOKEN` **cannot** push a commit that edits a workflow file — the `workflows` permission is not grantable to it — so Renovate has that manager disabled rather than parking pins on the dashboard forever |
+
+So `github-actions` is deliberately absent from `renovate.json`, and Go modules
+are deliberately absent from `dependabot.yml`.
+
+```bash
+gh workflow run renovate.yaml                       # don't wait for 04:00
+gh workflow run renovate.yaml -f logLevel=debug
+npx --yes --package renovate@45.12.1 renovate-config-validator renovate.json
+```
+
+Pull requests opened with `GITHUB_TOKEN` do not start other workflows, so these
+carry no check run. That costs nothing today — `release.yaml` only runs on `main`
+and on tags — but it does mean a bad dependency bump shows up as a red build on
+`main` after the merge rather than as a red PR before it.
+
+`RENOVATE_VERSION` in the workflow is a plain pin (bumped by Dependabot) and the
+`renovatebot/github-action` `uses:` is SHA-pinned, because that step holds a
+write token.
+
 ## Routing
 
 The ConfigMap is mounted at `/etc/multica-code-notifier/chat-map.json`. It maps
