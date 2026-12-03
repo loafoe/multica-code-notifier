@@ -198,6 +198,21 @@ and on tags — but it does mean a bad dependency bump shows up as a red build o
 `renovatebot/github-action` `uses:` is SHA-pinned, because that step holds a
 write token.
 
+**One repository setting is load-bearing and not in this repo:** Settings →
+Actions → General → *Allow GitHub Actions to create and approve pull requests*
+(API: `can_approve_pull_request_reviews`) must be **on**. With it off, Renovate
+still creates the branch, then cannot open the PR — the run exits **0**, nothing
+fails, and the dashboard quietly files the update under **Errored**. That is the
+first thing to check if a dependency stops getting a PR:
+
+```bash
+gh api repos/loafoe/multica-code-notifier/actions/permissions/workflow
+# {"can_approve_pull_request_reviews":true,"default_workflow_permissions":"read"}
+```
+
+`default_workflow_permissions: read` is deliberate (least privilege); the
+workflow grants itself `contents`/`issues`/`pull-requests: write` per job.
+
 ## Routing
 
 The ConfigMap is mounted at `/etc/multica-code-notifier/chat-map.json`. It maps
