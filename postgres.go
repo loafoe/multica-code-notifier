@@ -17,9 +17,14 @@ import (
 // payload mirrors the JSON document the trigger publishes. Kept minimal on
 // purpose: pg_notify payloads are capped at 8000 bytes and this is the whole
 // message body.
+//
+// Code is set by servers up to 0.12.0 and CodeHash by 0.14.0+; a payload has
+// one or the other, and handle() prefers the plaintext when both are present
+// (which only happens mid-rollout).
 type verificationPayload struct {
 	Email     string `json:"email"`
 	Code      string `json:"code"`
+	CodeHash  string `json:"code_hash"`
 	ExpiresAt string `json:"expires_at"`
 }
 
@@ -29,18 +34,26 @@ type verificationPayload struct {
 //
 // DROP and CREATE run as one multi-statement Exec inside a single implicit
 // transaction, so the trigger is never observably absent.
+//
+// The guard is `code` OR `code_hash`, because multica 0.14.0
+// (757_verification_code_hash_and_lockout) stopped writing the plaintext code
+// and only fills code_hash. Guarding on `code` alone is what silently turned
+// this relay off: the trigger still fired, still returned, and published
+// nothing. Keep both branches so a rollback to 0.12.x keeps working.
 const triggerDDL = `
 CREATE OR REPLACE FUNCTION public.notify_multica_verification_code() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
 DECLARE
     body text;
 BEGIN
-    IF NEW.code IS NULL OR NEW.code = '' THEN
+    IF (NEW.code IS NULL OR NEW.code = '')
+       AND (NEW.code_hash IS NULL OR NEW.code_hash = '') THEN
         RETURN NEW;
     END IF;
     body := json_build_object(
         'email',      NEW.email,
-        'code',       NEW.code,
+        'code',       COALESCE(NEW.code, ''),
+        'code_hash',  COALESCE(NEW.code_hash, ''),
         'expires_at', to_char(NEW.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
     )::text;
     PERFORM pg_notify('%s', body);
@@ -220,9 +233,18 @@ func (n *notifier) handle(ctx context.Context, payload string) {
 		return
 	}
 
+	code, err := n.cfg.codeFor(p)
+	if err != nil {
+		// Deliberately loud and per-event: this is the difference between "the
+		// relay works" and "every login silently needs kubectl logs", and it
+		// must not be a startup-only warning.
+		n.log.Error("cannot resolve verification code", "err", err, "email", p.Email)
+		return
+	}
+
 	n.log.Info("new verification code", "email", p.Email, "expires_at", p.ExpiresAt)
 
-	message := formatMessage(p)
+	message := formatMessage(p.Email, code, p.ExpiresAt)
 
 	// Notification delivery is synchronous and at-most-once: if Telegram is
 	// down the code is lost. Acceptable, because the row is still in the table

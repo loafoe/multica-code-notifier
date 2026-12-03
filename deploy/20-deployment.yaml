@@ -101,6 +101,18 @@ spec:
                   key: bot_token
             - name: TELEGRAM_CHAT_MAP_FILE
               value: /etc/multica-code-notifier/chat-map.json
+            # Multica 0.14.0+ stores verification codes as an HMAC-SHA256
+            # digest (migration 757) instead of the plaintext, so the relay has
+            # to hold the key that made the digest. It is a DEDICATED secret on
+            # purpose: with MULTICA_VERIFICATION_CODE_SECRET set the backend
+            # derives its HMAC key from this rather than from JWT_SECRET, so
+            # this pod cannot mint session tokens. Set it on the backend too --
+            # the same key in `multica-secrets`, which the backend envFroms.
+            - name: MULTICA_VERIFICATION_CODE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: multica-secrets
+                  key: MULTICA_VERIFICATION_CODE_SECRET
           volumeMounts:
             - name: chat-map
               mountPath: /etc/multica-code-notifier

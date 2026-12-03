@@ -231,12 +231,12 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // code so it renders monospaced and visually distinct; every interpolated value
 // is escaped, because the email column is user-controlled text that reaches a
 // Telegram chat.
-func formatMessage(p verificationPayload) string {
+func formatMessage(email, code, expiresAt string) string {
 	var b strings.Builder
 	b.WriteString("🔐 <b>Multica login code</b>\n\n")
-	fmt.Fprintf(&b, "Email: %s\n", html.EscapeString(p.Email))
-	fmt.Fprintf(&b, "Code: <code>%s</code>\n", html.EscapeString(p.Code))
-	if ttl := humanizeTTL(p.ExpiresAt); ttl != "" {
+	fmt.Fprintf(&b, "Email: %s\n", html.EscapeString(email))
+	fmt.Fprintf(&b, "Code: <code>%s</code>\n", html.EscapeString(code))
+	if ttl := humanizeTTL(expiresAt); ttl != "" {
 		fmt.Fprintf(&b, "Expires: %s\n", html.EscapeString(ttl))
 	}
 	return b.String()

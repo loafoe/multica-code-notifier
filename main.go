@@ -67,6 +67,16 @@ type config struct {
 	telegramChats    map[string][]string
 	telegramChatFile string
 
+	// Digest key material, needed only by multica 0.14.0+, which stores an
+	// HMAC-SHA256 digest instead of the code itself. dedicatedSecret comes from
+	// MULTICA_VERIFICATION_CODE_SECRET and must match what the backend is
+	// configured with; jwtSecret is the fallback the backend derives from when
+	// no dedicated secret is set. Recovering a code from the digest is exact
+	// (6 digits), so a wrong key yields no code rather than a wrong one.
+	dedicatedSecret string
+	jwtSecret       string
+	codeKey         []byte
+
 	// Tuning.
 	maxBackoff  time.Duration
 	sendTimeout time.Duration
@@ -112,6 +122,9 @@ func run(log *slog.Logger, opts options) error {
 		fmt.Printf("watching      %s.%s\n", cfg.tableSchema, cfg.table)
 		fmt.Printf("channel       %s\n", cfg.channel)
 		fmt.Printf("telegram      %s (token %s)\n", cfg.telegramAPIURL, maskToken(cfg.telegramToken))
+		// Which key the digest is opened with, never the key itself: this is the
+		// one line that tells you why codes are or are not being relayed.
+		fmt.Printf("code digest   %s\n", cfg.keySource())
 		fmt.Printf("recipients    %d address(es)\n", len(cfg.telegramChats))
 		for _, email := range sortedEmails(cfg.telegramChats) {
 			fmt.Printf("  %-40s %s\n", email, strings.Join(cfg.telegramChats[email], ", "))
@@ -198,6 +211,11 @@ func loadConfig(table, channel string) (*config, error) {
 		telegramToken:  os.Getenv("TELEGRAM_BOT_TOKEN"),
 		telegramAPIURL: env("TELEGRAM_API_URL", "https://api.telegram.org"),
 
+		// Both names are the backend's, so the same values can be wired from
+		// the same Secret without a translation table to get wrong.
+		dedicatedSecret: strings.TrimSpace(os.Getenv("MULTICA_VERIFICATION_CODE_SECRET")),
+		jwtSecret:       strings.TrimSpace(os.Getenv("JWT_SECRET")),
+
 		// The ConfigMap is the normal source in-cluster. TELEGRAM_CHAT_MAP is
 		// an inline override, which keeps local runs and `docker run` simple.
 		telegramChatFile: env("TELEGRAM_CHAT_MAP_FILE", defaultChatMapFile),
@@ -235,6 +253,14 @@ func loadConfig(table, channel string) (*config, error) {
 		return nil, fmt.Errorf("invalid schema %q: must match %s", cfg.tableSchema, validIdentifier)
 	}
 
+	// A digest can only be opened with the key that made it, so there is nothing
+	// to guess later: derive once, and leave codeKey nil when neither secret is
+	// present (validate() then refuses to start, rather than relaying every
+	// login attempt as "cannot resolve code").
+	if cfg.dedicatedSecret != "" || cfg.jwtSecret != "" {
+		cfg.codeKey = digestKey(cfg.dedicatedSecret, cfg.jwtSecret)
+	}
+
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -252,11 +278,50 @@ func (c *config) validate() error {
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required environment variables: %s", strings.Join(missing, ", "))
 	}
+	// Required, not optional, because the failure mode is invisible otherwise:
+	// multica 0.14.0+ only publishes code_hash, so without a key every login
+	// would be dropped while the pod still looked healthy.
+	if c.codeKey == nil {
+		return fmt.Errorf("missing MULTICA_VERIFICATION_CODE_SECRET (preferred) or JWT_SECRET: " +
+			"multica 0.14.0+ stores verification codes as an HMAC-SHA256 digest, so the relay needs the key that made it")
+	}
 	if len(c.telegramChats) == 0 {
 		return fmt.Errorf("no email -> chat id mapping: set TELEGRAM_CHAT_MAP or mount one at %s (TELEGRAM_CHAT_MAP_FILE)",
 			c.telegramChatFile)
 	}
 	return nil
+}
+
+// keySource names the environment variable the digest key came from, without
+// revealing any part of it.
+func (c *config) keySource() string {
+	switch {
+	case c.dedicatedSecret != "":
+		return "MULTICA_VERIFICATION_CODE_SECRET (dedicated)"
+	case c.jwtSecret != "":
+		return "JWT_SECRET (no dedicated secret configured -- set MULTICA_VERIFICATION_CODE_SECRET)"
+	default:
+		return "none"
+	}
+}
+
+// codeFor resolves the plaintext code for a notification.//
+// Servers up to 0.12.0 send it; 0.14.0+ send only the digest, which is opened by
+// searching the 6-digit space. Plaintext wins when both are present, so a
+// rollout that leaves old rows behind still relays them.
+func (c *config) codeFor(p verificationPayload) (string, error) {
+	if code := strings.TrimSpace(p.Code); code != "" {
+		return code, nil
+	}
+	if p.CodeHash == "" {
+		return "", errors.New("notification carried neither code nor code_hash")
+	}
+	code := recoverCode(c.codeKey, p.Email, p.CodeHash)
+	if code == "" {
+		return "", errors.New("no candidate matches code_hash: the configured " +
+			"MULTICA_VERIFICATION_CODE_SECRET/JWT_SECRET is not the one the backend hashed with")
+	}
+	return code, nil
 }
 
 func normalizeEmail(email string) string {

@@ -10,7 +10,8 @@ directly and messages the code to the right person's Telegram chat.
 ```
 POST /auth/send-code ──▶ multica backend ──▶ INSERT verification_code
                                                     │
-                              AFTER INSERT trigger ──┴─▶ pg_notify('multica_verification_code', {email, code, expires_at})
+                              AFTER INSERT trigger ──┴─▶ pg_notify('multica_verification_code',
+                                                             {email, code, code_hash, expires_at})
                                                             │
                                        LISTEN ──▶ multica-code-notifier ──▶ email → chat map ──▶ Bot API ──▶ the right person
 ```
@@ -20,6 +21,52 @@ to be read out of a pod log, and nothing breaks when the multica Deployment is
 rescheduled. One bot serves a whole team: `deploy/10-configmap.yaml` maps each
 address to its own Telegram chat (or several), and an address that is not in the
 map is skipped.
+
+## multica 0.14.0 stores a digest, so the relay needs the key
+
+Since `v0.2.0` multica changed how it stores the code, and that silently turned
+this relay off:
+
+| multica | `verification_code` | payload | relay |
+|---|---|---|---|
+| ≤ 0.12.0 | plaintext in `code` | `{email, code, …}` | publishes `code` |
+| ≥ 0.14.0 (migration 757) | HMAC-SHA256 hex in `code_hash`, `code` is `''` | `{email, code_hash, …}` | **recovers the code from the digest** |
+
+Because `code` is `''` on a new row, the trigger's old `code = '' ⇒ return`
+guard fired and returned **without publishing anything** — no error, no message,
+and no log line, which is why this looked like healthy pod and a broken user.
+
+A six-digit code cannot be *decrypted*, but it does not need to be: the space is
+`000000`–`999999`, so the notifier recomputes all one million HMACs and finds the
+one that matches. A full scan costs ~140 ms on a 12-thread laptop and about a
+second on a Pi-class core, once per login attempt.
+
+That requires the key the backend hashed with, which is why **both sides need
+`MULTICA_VERIFICATION_CODE_SECRET`**:
+
+```bash
+# one dedicated secret, in the same Secret the backend envFroms
+kubectl -n multica patch secret multica-secrets --type=merge \
+  -p "{\"stringData\":{\"MULTICA_VERIFICATION_CODE_SECRET\":\"$(openssl rand -hex 32)\"}}"
+kubectl -n multica rollout restart deploy/multica-backend   # env is read at start
+```
+
+Set it **before** the first code is minted, and keep it: multica derives its HMAC
+key as HKDF-SHA256 of this secret (info `multica:verification-code-hmac:v1`) and
+falls back to `JWT_SECRET` when it is unset. Change or drop it and codes minted
+under the old root stop verifying.
+
+Use a **dedicated** secret rather than handing this pod `JWT_SECRET`: the relay
+only ever needs to recognise a digest, and `JWT_SECRET` would let it mint session
+tokens for any user. The notifier reads `JWT_SECRET` only as a documented
+fallback, and `-show-config` tells you which one it is using (never the value):
+
+```
+code digest   MULTICA_VERIFICATION_CODE_SECRET (dedicated)
+```
+
+At startup the secret is **required** — without it every login would be dropped
+while the pod reported healthy, which is the failure this releases fixes.
 
 ## Deploy
 
@@ -33,6 +80,10 @@ kubectl apply -f deploy/10-configmap.yaml  # email -> chat id routing
 ./deploy/secrets.sh                        # Telegram bot token only
 kubectl apply -f deploy/20-deployment.yaml
 ```
+
+The one extra prerequisite is the digest secret above
+(`MULTICA_VERIFICATION_CODE_SECRET`, shared with the multica backend); the
+Deployment reads it from `multica-secrets`.
 
 `deploy/10-configmap.example.yaml` is only a template. The filled-in
 `deploy/10-configmap.yaml` is gitignored on purpose: real addresses and chat ids
@@ -52,7 +103,8 @@ Verify the resolved routing without sending anything:
 ```bash
 kubectl -n multica exec deploy/multica-code-notifier -- \
   /ko-app/multica-code-notifier -show-config
-# recipients    1 address(es)
+# code digest  MULTICA_VERIFICATION_CODE_SECRET (dedicated)
+# recipients   1 address(es)
 #   you@example.com    123456789
 ```
 
@@ -87,7 +139,7 @@ index (`linux/amd64` and `linux/arm64`) to ghcr.io. There is no Dockerfile.
 
 ```bash
 KO_DOCKER_REPO=ghcr.io/<owner>/multica-code-notifier \
-  ko build --sbom=none --bare --platform=linux/amd64,linux/arm64 --tags v0.2.0 .
+  ko build --sbom=none --bare --platform=linux/amd64,linux/arm64 --tags v0.3.0 .
 ```
 
 Releases go through `.github/workflows/release.yaml`, which **cosign-signs
@@ -98,7 +150,7 @@ success.
 
 | Trigger | Publishes | `latest` |
 |---|---|---|
-| push `v0.2.0` | `v0.2.0` | moved, if the version is stable |
+| push `v0.3.0` | `v0.3.0` | moved, if the version is stable |
 | push `v0.2.0-rc.1` | `v0.2.0-rc.1` | untouched |
 | push to `main` | `main` | untouched |
 
@@ -110,7 +162,7 @@ and `latest` tracks the newest stable release only.
 cosign verify \
   --certificate-identity-regexp '^https://github.com/<owner>/multica-code-notifier/' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  ghcr.io/<owner>/multica-code-notifier:v0.2.0
+  ghcr.io/<owner>/multica-code-notifier:v0.3.0
 ```
 
 ### The image is public
