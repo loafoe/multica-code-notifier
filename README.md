@@ -177,7 +177,7 @@ here, and no PAT to mint, rotate or leak:
 
 | What | Who | Why |
 |---|---|---|
-| Go modules (`pgx`, `golang.org/x/text`, the `go` directive) | Renovate, `.github/workflows/renovate.yaml` | scheduled, runs on `GITHUB_TOKEN` with `contents`/`issues`/`pull-requests: write` |
+| Go modules (`pgx`, `golang.org/x/text`, the `go` directive) | Renovate, `.github/workflows/renovate.yaml` | scheduled; runs on `GITHUB_TOKEN` with `contents`/`issues`/`pull-requests: write`, and its PRs get CI + lint like any other |
 | `uses:` pins in `.github/workflows/*` | Dependabot, `.github/dependabot.yml` | `GITHUB_TOKEN` **cannot** push a commit that edits a workflow file — the `workflows` permission is not grantable to it — so Renovate has that manager disabled rather than parking pins on the dashboard forever |
 
 So `github-actions` is deliberately absent from `renovate.json`, and Go modules
@@ -189,10 +189,13 @@ gh workflow run renovate.yaml -f logLevel=debug
 npx --yes --package renovate@45.12.1 renovate-config-validator renovate.json
 ```
 
-Pull requests opened with `GITHUB_TOKEN` do not start other workflows, so these
-carry no check run. That costs nothing today — `release.yaml` only runs on `main`
-and on tags — but it does mean a bad dependency bump shows up as a red build on
-`main` after the merge rather than as a red PR before it.
+Pull requests opened with `GITHUB_TOKEN` **do** get checks here: `ci.yaml` and
+`lint.yaml` run on `pull_request` for `renovate/*` like any other PR. Verified
+rather than assumed — PR #3 (opened by the Renovate workflow on `GITHUB_TOKEN`)
+produced a `pull_request` run of **CI** (`go test`, `go test -race`) and of
+**golangci-lint**, all green. What the token *does* suppress is the `push` event
+for the branch it creates, so there is no duplicate run on the branch — which is
+the behaviour that makes `pull_request` the right trigger for these.
 
 `RENOVATE_VERSION` in the workflow is a plain pin (bumped by Dependabot) and the
 `renovatebot/github-action` `uses:` is SHA-pinned, because that step holds a
@@ -212,6 +215,13 @@ gh api repos/loafoe/multica-code-notifier/actions/permissions/workflow
 
 `default_workflow_permissions: read` is deliberate (least privilege); the
 workflow grants itself `contents`/`issues`/`pull-requests: write` per job.
+
+**The checks report, they do not block.** `main` has no branch protection, so a
+red `go test` is visible on a PR and still mergeable, and a direct push to `main`
+skips the PR checks entirely (the `push` trigger runs them after the fact). To
+make them a gate: Settings → Branches → require status checks `go test`,
+`go test -race` and `lint` — at the cost of every change, including a one-line
+doc fix, going through a pull request.
 
 ## Routing
 
