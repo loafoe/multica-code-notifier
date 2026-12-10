@@ -61,7 +61,7 @@ jobs:
       # package is PUBLIC. GHCR_TOKEN (a PAT with write:packages) is the escape
       # hatch for a private package.
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
