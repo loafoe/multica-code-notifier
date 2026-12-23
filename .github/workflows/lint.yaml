@@ -28,7 +28,7 @@ jobs:
 
       # Pinned to the version the local `.golangci.yml` (v2 schema) was written
       # against, so a new release cannot turn main red without a bump here.
-      - uses: golangci/golangci-lint-action@v9.3.0
+      - uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.15.0
           args: --timeout=5m
