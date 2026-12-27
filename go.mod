@@ -2,7 +2,7 @@ module github.com/loafoe/multica-code-notifier
 
 go 1.27.1
 
-require github.com/jackc/pgx/v5 v5.13.0
+require github.com/jackc/pgx/v5 v5.14.0
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
