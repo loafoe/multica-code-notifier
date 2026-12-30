@@ -50,6 +50,34 @@ func TestDigestMatchesIndependentImplementation(t *testing.T) {
 	}
 }
 
+// Vectors for the purpose-scoped keys (multica migration 1039), produced with
+// the same independent Python implementation.
+func TestPurposeKeysMatchIndependentImplementation(t *testing.T) {
+	cases := []struct {
+		purpose  string
+		key, dig string
+	}{
+		{purposeLogin,
+			"c7b4db0b86d3258ed41f10c80487d48064337976f1f7a1d8cc5823d6e1d7d9fb",
+			"000caa3f96bf046cce2ad769c217c397804abd2e45951dfb20ec4badc5527b8e"},
+		{purposeAccountDeletion,
+			"9179e0cfe1dc8ee36193b40214006167994ca5b07e5094825a84aa5bc39291dc",
+			"000f7581facc4a42a5262b4b66b44fa552eec95672a7c6b79b509482ba202be5"},
+		{purposeTwoFactor,
+			"367bb725f67fcb598975df9634880956ba6ba919d533a4da8663a9c21dbb0a61",
+			"e1d8754a46347e872253cadb2581edeaee758aad18abd788c84e94cc9bcfc5e7"},
+	}
+	for _, c := range cases {
+		key := digestKeyFor(c.purpose, "test-verification-secret", "")
+		if got := hex.EncodeToString(key); got != c.key {
+			t.Errorf("key(%s) = %s, want %s", c.purpose, got, c.key)
+		}
+		if got := hashVerificationCode(key, "andy.loafoe@gmail.com", "398064"); got != c.dig {
+			t.Errorf("digest(%s) = %s, want %s", c.purpose, got, c.dig)
+		}
+	}
+}
+
 func TestDigestKeyPrefersDedicatedSecret(t *testing.T) {
 	if got, want := hex.EncodeToString(digestKey("dedicated", "jwt")), hex.EncodeToString(digestKey("dedicated", "")); got != want {
 		t.Fatalf("dedicated secret must win over JWT_SECRET: %s != %s", got, want)

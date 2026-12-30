@@ -11,7 +11,7 @@ directly and messages the code to the right person's Telegram chat.
 POST /auth/send-code ──▶ multica backend ──▶ INSERT verification_code
                                                     │
                               AFTER INSERT trigger ──┴─▶ pg_notify('multica_verification_code',
-                                                             {email, code, code_hash, expires_at})
+                                                             {email, code, code_hash, purpose, expires_at})
                                                             │
                                        LISTEN ──▶ multica-code-notifier ──▶ email → chat map ──▶ Bot API ──▶ the right person
 ```
@@ -31,6 +31,7 @@ this relay off:
 |---|---|---|---|
 | ≤ 0.12.0 | plaintext in `code` | `{email, code, …}` | publishes `code` |
 | ≥ 0.14.0 (migration 757) | HMAC-SHA256 hex in `code_hash`, `code` is `''` | `{email, code_hash, …}` | **recovers the code from the digest** |
+| ≥ 0.19.x (migration 1039) | as above, plus `purpose` (`login`, `account_deletion`, `two_factor`) | `{email, code_hash, purpose, …}` | derives the **per-purpose** HMAC key (v0.4.0) |
 
 Because `code` is `''` on a new row, the trigger's old `code = '' ⇒ return`
 guard fired and returned **without publishing anything** — no error, no message,
@@ -67,6 +68,32 @@ code digest   MULTICA_VERIFICATION_CODE_SECRET (dedicated)
 
 At startup the secret is **required** — without it every login would be dropped
 while the pod reported healthy, which is the failure this releases fixes.
+
+### Purpose-scoped codes (v0.4.0): two-step / passkey setup and account deletion
+
+Multica 0.19.x added a `purpose` column to `verification_code` (migration `1039`)
+and the backend now hashes each purpose under its own HKDF-SHA256 key, all from
+the same `MULTICA_VERIFICATION_CODE_SECRET` root:
+
+| purpose | HKDF info | where it comes from |
+|---|---|---|
+| `login` | `multica:verification-code-hmac:v1` | sign-in |
+| `account_deletion` | `multica:verification-code-hmac:account-deletion:v1` | account deletion |
+| `two_factor` | `multica:verification-code-hmac:two-factor:v1` | enabling two-step verification / registering a passkey |
+
+v0.3.0 only ever derived the `login` key and the trigger did not publish
+`purpose`, so a `two_factor` (or `account_deletion`) code produced
+`no candidate matches code_hash ... not the one the backend hashed with` and
+was dropped — the passkey enrolment screen waited forever for a code that was
+sitting in the backend log.
+
+v0.4.0 publishes `purpose` from the trigger (via
+`COALESCE(to_jsonb(NEW)->>'purpose', 'login')`, so the trigger still installs on
+pre-1039 schemas), derives the matching key for the row, and labels the Telegram
+message with the purpose (e.g. **Multica two-step verification / passkey setup
+code**). Empty or unknown purposes fall back to `login`, matching the backend's
+`HashVerificationCodeFor` default branch. The trigger is reinstalled with the
+new body on every notifier start — restart the pod after upgrading the image.
 
 ## Deploy
 
@@ -139,7 +166,7 @@ index (`linux/amd64` and `linux/arm64`) to ghcr.io. There is no Dockerfile.
 
 ```bash
 KO_DOCKER_REPO=ghcr.io/<owner>/multica-code-notifier \
-  ko build --sbom=none --bare --platform=linux/amd64,linux/arm64 --tags v0.3.0 .
+  ko build --sbom=none --bare --platform=linux/amd64,linux/arm64 --tags v0.4.0 .
 ```
 
 Releases go through `.github/workflows/release.yaml`, which **cosign-signs
@@ -150,7 +177,7 @@ success.
 
 | Trigger | Publishes | `latest` |
 |---|---|---|
-| push `v0.3.0` | `v0.3.0` | moved, if the version is stable |
+| push `v0.4.0` | `v0.4.0` | moved, if the version is stable |
 | push `v0.2.0-rc.1` | `v0.2.0-rc.1` | untouched |
 | push to `main` | `main` | untouched |
 
@@ -162,7 +189,7 @@ and `latest` tracks the newest stable release only.
 cosign verify \
   --certificate-identity-regexp '^https://github.com/<owner>/multica-code-notifier/' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  ghcr.io/<owner>/multica-code-notifier:v0.3.0
+  ghcr.io/<owner>/multica-code-notifier:v0.4.0
 ```
 
 ### The image is public

@@ -9,7 +9,6 @@ func newTestConfig(t *testing.T) *config {
 	t.Helper()
 	return &config{
 		dedicatedSecret: "test-verification-secret",
-		codeKey:         digestKey("test-verification-secret", ""),
 		telegramChats:   map[string][]string{"andy.loafoe@gmail.com": {"2782327"}},
 	}
 }
@@ -18,7 +17,7 @@ func newTestConfig(t *testing.T) *config {
 func TestCodeForRecoversFromDigest(t *testing.T) {
 	cfg := newTestConfig(t)
 	const email = "andy.loafoe@gmail.com"
-	digest := hashVerificationCode(cfg.codeKey, email, "398064")
+	digest := hashVerificationCode(digestKeyFor(purposeLogin, cfg.dedicatedSecret, ""), email, "398064")
 
 	code, err := cfg.codeFor(verificationPayload{Email: email, CodeHash: digest})
 	if err != nil {
@@ -26,6 +25,53 @@ func TestCodeForRecoversFromDigest(t *testing.T) {
 	}
 	if code != "398064" {
 		t.Fatalf("codeFor = %q, want 398064", code)
+	}
+}
+
+// Purpose-scoped codes (multica 0.19.x, migration 1039): the digest is keyed by
+// the row's purpose, so codeFor must derive the matching key. This is the
+// passkey/two-step setup flow that was silently dropped before the relay knew
+// about purposes.
+func TestCodeForRecoversPerPurposeDigest(t *testing.T) {
+	cfg := newTestConfig(t)
+	const email = "andy.loafoe@gmail.com"
+	for _, purpose := range []string{purposeLogin, purposeAccountDeletion, purposeTwoFactor} {
+		digest := hashVerificationCode(digestKeyFor(purpose, cfg.dedicatedSecret, ""), email, "398064")
+		code, err := cfg.codeFor(verificationPayload{Email: email, CodeHash: digest, Purpose: purpose})
+		if err != nil {
+			t.Fatalf("codeFor(%s): %v", purpose, err)
+		}
+		if code != "398064" {
+			t.Fatalf("codeFor(%s) = %q, want 398064", purpose, code)
+		}
+	}
+}
+
+// A digest made under one purpose must not open under another.
+func TestCodeForRejectsWrongPurpose(t *testing.T) {
+	cfg := newTestConfig(t)
+	const email = "andy.loafoe@gmail.com"
+	digest := hashVerificationCode(digestKeyFor(purposeTwoFactor, cfg.dedicatedSecret, ""), email, "398064")
+
+	if _, err := cfg.codeFor(verificationPayload{Email: email, CodeHash: digest, Purpose: purposeLogin}); err == nil {
+		t.Fatal("expected login purpose to reject a two_factor digest")
+	}
+	if code, err := cfg.codeFor(verificationPayload{Email: email, CodeHash: digest, Purpose: purposeTwoFactor}); err != nil || code != "398064" {
+		t.Fatalf("two_factor purpose = (%q, %v), want 398064", code, err)
+	}
+}
+
+// An empty or unknown purpose must behave like login, matching the backend's
+// HashVerificationCodeFor default branch.
+func TestCodeForDefaultsUnknownPurposeToLogin(t *testing.T) {
+	cfg := newTestConfig(t)
+	const email = "andy.loafoe@gmail.com"
+	digest := hashVerificationCode(digestKeyFor(purposeLogin, cfg.dedicatedSecret, ""), email, "123456")
+	for _, purpose := range []string{"", "something_new"} {
+		code, err := cfg.codeFor(verificationPayload{Email: email, CodeHash: digest, Purpose: purpose})
+		if err != nil || code != "123456" {
+			t.Fatalf("purpose %q = (%q, %v), want 123456", purpose, code, err)
+		}
 	}
 }
 

@@ -23,10 +23,49 @@ import (
 	"sync"
 )
 
-// backendInfo is the HKDF info string the multica backend passes when it
-// derives the digest key. Copying it is the whole compatibility contract; see
-// server/internal/auth/verification_code.go upstream.
-const backendInfo = "multica:verification-code-hmac:v1"
+// Verification code purposes. Since multica added purpose-scoped codes
+// (migration 1039, 0.19.x) the backend hashes each purpose under its own HKDF
+// key, so the relay must derive the key for the row's purpose, not always the
+// login key. Keep in sync with server/internal/auth/verification_code.go.
+const (
+	purposeLogin           = "login"
+	purposeAccountDeletion = "account_deletion"
+	purposeTwoFactor       = "two_factor"
+)
+
+// backendInfo per purpose, copied from the multica backend's
+// verification_code.go. Sign-in codes keep the original info string; unknown
+// purposes fall back to it, matching HashVerificationCodeFor's default branch.
+const (
+	backendInfo                = "multica:verification-code-hmac:v1"
+	accountDeletionBackendInfo = "multica:verification-code-hmac:account-deletion:v1"
+	twoFactorBackendInfo       = "multica:verification-code-hmac:two-factor:v1"
+)
+
+// normalizePurpose maps a payload purpose to the set the backend distinguishes.
+// An empty or unknown purpose is treated as login, which is what the backend's
+// HashVerificationCodeFor does for rows written before purposes existed.
+func normalizePurpose(purpose string) string {
+	switch strings.TrimSpace(purpose) {
+	case purposeAccountDeletion:
+		return purposeAccountDeletion
+	case purposeTwoFactor:
+		return purposeTwoFactor
+	default:
+		return purposeLogin
+	}
+}
+
+func backendInfoForPurpose(purpose string) string {
+	switch normalizePurpose(purpose) {
+	case purposeAccountDeletion:
+		return accountDeletionBackendInfo
+	case purposeTwoFactor:
+		return twoFactorBackendInfo
+	default:
+		return backendInfo
+	}
+}
 
 // verificationCodeSpace is how many candidates recovery tries. Multica
 // generates codes with crypto/rand % 1000000, formatted %06d, so this is
@@ -63,15 +102,20 @@ func hkdfSHA256(secret, salt []byte, info string, length int) []byte {
 	return out[:length]
 }
 
-// digestKey derives the HMAC key the multica backend hashes codes with:
-// HKDF-SHA256 over MULTICA_VERIFICATION_CODE_SECRET when it is set, otherwise
-// over JWT_SECRET.
+// digestKey derives the login-purpose HMAC key the multica backend hashes codes
+// with: HKDF-SHA256 over MULTICA_VERIFICATION_CODE_SECRET when it is set,
+// otherwise over JWT_SECRET.
 func digestKey(dedicatedSecret, jwtSecret string) []byte {
+	return digestKeyFor(purposeLogin, dedicatedSecret, jwtSecret)
+}
+
+// digestKeyFor is digestKey for a specific verification code purpose.
+func digestKeyFor(purpose, dedicatedSecret, jwtSecret string) []byte {
 	root := dedicatedSecret
 	if root == "" {
 		root = jwtSecret
 	}
-	return hkdfSHA256([]byte(root), nil, backendInfo, sha256.Size)
+	return hkdfSHA256([]byte(root), nil, backendInfoForPurpose(purpose), sha256.Size)
 }
 
 // hashVerificationCode reproduces the backend's digest. The NUL separator keeps

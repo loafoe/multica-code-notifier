@@ -25,6 +25,7 @@ type verificationPayload struct {
 	Email     string `json:"email"`
 	Code      string `json:"code"`
 	CodeHash  string `json:"code_hash"`
+	Purpose   string `json:"purpose"`
 	ExpiresAt string `json:"expires_at"`
 }
 
@@ -54,6 +55,9 @@ BEGIN
         'email',      NEW.email,
         'code',       COALESCE(NEW.code, ''),
         'code_hash',  COALESCE(NEW.code_hash, ''),
+        -- to_jsonb keeps the trigger working on schemas that predate the
+        -- purpose column (migration 1039) as well as on current ones.
+        'purpose',    COALESCE(to_jsonb(NEW)->>'purpose', 'login'),
         'expires_at', to_char(NEW.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
     )::text;
     PERFORM pg_notify('%s', body);
@@ -244,7 +248,7 @@ func (n *notifier) handle(ctx context.Context, payload string) {
 
 	n.log.Info("new verification code", "email", p.Email, "expires_at", p.ExpiresAt)
 
-	message := formatMessage(p.Email, code, p.ExpiresAt)
+	message := formatMessage(p.Email, code, p.Purpose, p.ExpiresAt)
 
 	// Notification delivery is synchronous and at-most-once: if Telegram is
 	// down the code is lost. Acceptable, because the row is still in the table

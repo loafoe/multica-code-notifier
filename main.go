@@ -75,7 +75,6 @@ type config struct {
 	// (6 digits), so a wrong key yields no code rather than a wrong one.
 	dedicatedSecret string
 	jwtSecret       string
-	codeKey         []byte
 
 	// Tuning.
 	maxBackoff  time.Duration
@@ -253,14 +252,9 @@ func loadConfig(table, channel string) (*config, error) {
 		return nil, fmt.Errorf("invalid schema %q: must match %s", cfg.tableSchema, validIdentifier)
 	}
 
-	// A digest can only be opened with the key that made it, so there is nothing
-	// to guess later: derive once, and leave codeKey nil when neither secret is
-	// present (validate() then refuses to start, rather than relaying every
-	// login attempt as "cannot resolve code").
-	if cfg.dedicatedSecret != "" || cfg.jwtSecret != "" {
-		cfg.codeKey = digestKey(cfg.dedicatedSecret, cfg.jwtSecret)
-	}
-
+	// A digest can only be opened with the key that made it, and the backend
+	// keys that digest per purpose. validate() refuses to start without either
+	// secret (rather than relaying every code attempt as "cannot resolve code").
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -281,7 +275,7 @@ func (c *config) validate() error {
 	// Required, not optional, because the failure mode is invisible otherwise:
 	// multica 0.14.0+ only publishes code_hash, so without a key every login
 	// would be dropped while the pod still looked healthy.
-	if c.codeKey == nil {
+	if c.dedicatedSecret == "" && c.jwtSecret == "" {
 		return fmt.Errorf("missing MULTICA_VERIFICATION_CODE_SECRET (preferred) or JWT_SECRET: " +
 			"multica 0.14.0+ stores verification codes as an HMAC-SHA256 digest, so the relay needs the key that made it")
 	}
@@ -316,10 +310,12 @@ func (c *config) codeFor(p verificationPayload) (string, error) {
 	if p.CodeHash == "" {
 		return "", errors.New("notification carried neither code nor code_hash")
 	}
-	code := recoverCode(c.codeKey, p.Email, p.CodeHash)
+	purpose := normalizePurpose(p.Purpose)
+	key := digestKeyFor(purpose, c.dedicatedSecret, c.jwtSecret)
+	code := recoverCode(key, p.Email, p.CodeHash)
 	if code == "" {
-		return "", errors.New("no candidate matches code_hash: the configured " +
-			"MULTICA_VERIFICATION_CODE_SECRET/JWT_SECRET is not the one the backend hashed with")
+		return "", fmt.Errorf("no candidate matches code_hash for purpose %q: the configured "+
+			"MULTICA_VERIFICATION_CODE_SECRET/JWT_SECRET is not the one the backend hashed with", purpose)
 	}
 	return code, nil
 }

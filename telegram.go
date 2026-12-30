@@ -227,13 +227,25 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+func purposeLabel(purpose string) string {
+	switch normalizePurpose(purpose) {
+	case purposeAccountDeletion:
+		return "account deletion"
+	case purposeTwoFactor:
+		return "two-step verification / passkey setup"
+	default:
+		return "login"
+	}
+}
+
 // formatMessage renders the Telegram message. HTML parse mode is used for the
 // code so it renders monospaced and visually distinct; every interpolated value
 // is escaped, because the email column is user-controlled text that reaches a
 // Telegram chat.
-func formatMessage(email, code, expiresAt string) string {
+func formatMessage(email, code, purpose, expiresAt string) string {
+	label := purposeLabel(purpose)
 	var b strings.Builder
-	b.WriteString("🔐 <b>Multica login code</b>\n\n")
+	fmt.Fprintf(&b, "🔐 <b>Multica %s code</b>\n\n", html.EscapeString(label))
 	fmt.Fprintf(&b, "Email: %s\n", html.EscapeString(email))
 	fmt.Fprintf(&b, "Code: <code>%s</code>\n", html.EscapeString(code))
 	if ttl := humanizeTTL(expiresAt); ttl != "" {
