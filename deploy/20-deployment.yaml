@@ -63,7 +63,7 @@ spec:
           #     --certificate-identity-regexp '^https://github.com/<owner>/multica-code-notifier/' \
           #     --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
           #     ghcr.io/<owner>/multica-code-notifier@sha256:<digest>
-          image: ghcr.io/loafoe/multica-code-notifier@sha256:365a6dc1322635309fce022871a80d46d80cd157ae24d66081fdd89e33db3ac7
+          image: ghcr.io/loafoe/multica-code-notifier@sha256:15417ecab0d2999fcf86ae94622e3b84a89052214383b9f08d8954555126e1e6  # v0.4.0
           imagePullPolicy: IfNotPresent
           env:
             # --- Postgres. The default below is the CloudNativePG read-write
